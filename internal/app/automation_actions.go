@@ -32,6 +32,7 @@ var automationActions = []automationActionInfo{
 	{"play_queue_item", "Play the queue entry at index (of app_state.queue): makes sound"},
 	{"search", "Search NetEase songs by query (with optional limit, 1-30) and return matching tracks without changing the UI"},
 	{"play_song", "Play a NetEase song by id, or search query and play the top match immediately: makes sound"},
+	{"play_playlist", "Play a NetEase playlist by id or query (matching user's playlists first, then NetEase search), with optional shuffle: makes sound"},
 	{"pause", "Pause"},
 	{"resume", "Resume: makes sound"},
 	{"next", "Next track: makes sound and, on the user's Cloudy, counts in their listening history"},

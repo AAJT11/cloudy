@@ -106,17 +106,19 @@ type automationRequest struct {
 	Enabled    *bool                `json:"enabled,omitempty"`
 	// Focus brings a window shown or restored to the front, with the
 	// keyboard; without it, it shows behind what the listener works in.
-	Focus  bool `json:"focus,omitempty"`
-	Index  *int `json:"index,omitempty"`
-	Limit  int  `json:"limit,omitempty"`
-	Width  int  `json:"width,omitempty"`
-	Height int  `json:"height,omitempty"`
+	Focus   bool `json:"focus,omitempty"`
+	Index   *int `json:"index,omitempty"`
+	Limit   int  `json:"limit,omitempty"`
+	Shuffle bool `json:"shuffle,omitempty"`
+	Width   int  `json:"width,omitempty"`
+	Height  int  `json:"height,omitempty"`
 	// Args holds what a command added after these fields takes, as its
 	// entry in automationActions says: the MCP server passes it on as is.
 	Args map[string]any `json:"args,omitempty"`
 
-	resolvedTracks []automationTrack
-	resolvedTrack  *netease.Track
+	resolvedTracks   []automationTrack
+	resolvedTrack    *netease.Track
+	resolvedPlaylist []netease.Track
 }
 
 type automationResponse struct {
@@ -125,6 +127,7 @@ type automationResponse struct {
 	App      *automationApp         `json:"app,omitempty"`
 	State    *automationState       `json:"state,omitempty"`
 	Tracks   []automationTrack      `json:"tracks,omitempty"`
+	Playlist string                 `json:"playlist,omitempty"`
 	UI       *mygo.AutomationResult `json:"ui,omitempty"`
 	PNG      []byte                 `json:"png,omitempty"`
 }
@@ -268,6 +271,75 @@ func (a *app) automate(req automationRequest) (resp automationResponse, err erro
 			tr := found[0]
 			req.resolvedTrack = &tr
 		}
+	} else if req.Action == "play_playlist" {
+		shuffle := req.Shuffle
+		if !shuffle && req.Args != nil {
+			if v, ok := req.Args["shuffle"].(bool); ok {
+				shuffle = v
+			}
+		}
+		req.Shuffle = shuffle
+
+		var pid = req.ID
+		var plName string
+		if pid <= 0 {
+			q := strings.TrimSpace(req.Query)
+			if q == "" || len(q) > 512 {
+				return resp, errors.New("play_playlist requires a positive id or a query up to 512 UTF-8 bytes")
+			}
+			var uid int64
+			var localLists []netease.Playlist
+			mygo.RunOnMain(func() {
+				if a.profile != nil {
+					uid = a.profile.UserID
+				}
+				localLists = append(localLists, a.mine...)
+				localLists = append(localLists, a.saved...)
+			})
+			if len(localLists) == 0 && uid > 0 {
+				if made, saved, err := netease.UserPlaylists(uid); err == nil {
+					localLists = append(localLists, made...)
+					localLists = append(localLists, saved...)
+				}
+			}
+			ql := strings.ToLower(q)
+			for _, pl := range localLists {
+				if strings.EqualFold(pl.Name, q) {
+					pid, plName = pl.ID, pl.Name
+					break
+				}
+			}
+			if pid <= 0 {
+				for _, pl := range localLists {
+					if strings.Contains(strings.ToLower(pl.Name), ql) {
+						pid, plName = pl.ID, pl.Name
+						break
+					}
+				}
+			}
+			if pid <= 0 {
+				sr, err := netease.SearchPage(q, netease.SearchPlaylists, 5, 0)
+				if err != nil {
+					return resp, fmt.Errorf("playlist search failed: %w", err)
+				}
+				if len(sr.Playlists) == 0 {
+					return resp, fmt.Errorf("no playlists found for %q", q)
+				}
+				pid, plName = sr.Playlists[0].ID, sr.Playlists[0].Name
+			}
+		}
+		detail, err := netease.PlaylistDetail(pid)
+		if err != nil {
+			return resp, fmt.Errorf("playlist lookup failed: %w", err)
+		}
+		if len(detail.Tracks) == 0 {
+			return resp, fmt.Errorf("playlist %d has no tracks", pid)
+		}
+		if detail.Name != "" {
+			plName = detail.Name
+		}
+		req.resolvedPlaylist = detail.Tracks
+		resp.Playlist = plName
 	}
 	var capture, uiWin *mygo.Window
 	err = errors.New("Cloudy event loop has stopped")
@@ -427,6 +499,11 @@ func (a *app) automationAction(req automationRequest) error {
 			return errors.New("play_song resolved no track")
 		}
 		a.pl.PlayNow(*req.resolvedTrack)
+	case "play_playlist":
+		if len(req.resolvedPlaylist) == 0 {
+			return errors.New("play_playlist resolved no tracks")
+		}
+		a.playList(req.resolvedPlaylist, req.Shuffle)
 	case "seek":
 		if req.PositionMS == nil || *req.PositionMS < 0 || *req.PositionMS > a.pl.Duration().Milliseconds() || !a.pl.Ready() {
 			return errors.New("seek requires a ready track and a position_ms inside it")
