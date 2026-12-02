@@ -205,6 +205,14 @@ try {
   await until(state, s => s.ready && s.track?.id === playing.track.id, "previous did not return to first track");
   await app("play_queue_item", { index: 1 });
   await until(state, s => s.ready && s.track?.id === playing.queue[1].id, "queue index did not select second track");
+  const searched = await app("search", { query: "海阔天空", args: { limit: 3 } });
+  assert.ok(Array.isArray(searched.search_results) && searched.search_results.length > 0 && searched.search_results.length <= 3, "search did not return bounded search_results");
+  assert.ok(searched.search_results[0].id && searched.search_results[0].name, "search_results entry missing id or name");
+  const pickedId = Number(searched.search_results[0].id);
+  await app("play_song", { id: pickedId });
+  await until(state, s => s.track?.id === searched.search_results[0].id, "play_song did not load the selected track");
+  const plState = await app("play_playlist", { id: 3778678, args: { shuffle: true } });
+  assert.ok(plState.playlist && plState.queue_count > 0, "play_playlist did not load playlist into queue");
   await app("pause");
   await app("set_desktop_lyrics", { enabled: true });
   const inWindow = (name, visible = true) => s => s.windows.some(w => w.name === name && w.visible === visible);
