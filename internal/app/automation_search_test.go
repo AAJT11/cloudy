@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,21 +49,34 @@ func TestAutomationBoolArg(t *testing.T) {
 	}
 }
 
-func TestMatchUserPlaylist(t *testing.T) {
+// An exact name wins over names that only hold the query; several of
+// either come back together, for the caller to refuse rather than guess.
+func TestMatchUserPlaylists(t *testing.T) {
 	lists := []netease.Playlist{
 		{ID: 1, Name: "我的最爱歌单"},
 		{ID: 2, Name: "最爱"},
+		{ID: 3, Name: "跑步歌单"},
+		{ID: 4, Name: "Chill"},
 	}
-	pl, ok := matchUserPlaylist(lists, "最爱")
-	if !ok || pl.ID != 2 {
-		t.Fatalf("exact match = (%+v, %v), want ID 2", pl, ok)
+	ids := func(pls []netease.Playlist) (out []int64) {
+		for _, pl := range pls {
+			out = append(out, pl.ID)
+		}
+		return out
 	}
-	pl, ok = matchUserPlaylist(lists, "歌单")
-	if !ok || pl.ID != 1 {
-		t.Fatalf("substring match = (%+v, %v), want ID 1", pl, ok)
-	}
-	if _, ok := matchUserPlaylist(lists, "不存在"); ok {
-		t.Fatal("expected no match")
+	for _, c := range []struct {
+		query string
+		want  []int64
+	}{
+		{"最爱", []int64{2}},
+		{"chill", []int64{4}},
+		{"跑步", []int64{3}},
+		{"歌单", []int64{1, 3}},
+		{"不存在", nil},
+	} {
+		if got := ids(matchUserPlaylists(lists, c.query)); !slices.Equal(got, c.want) {
+			t.Errorf("matchUserPlaylists(%q) = %v, want %v", c.query, got, c.want)
+		}
 	}
 }
 

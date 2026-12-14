@@ -55,6 +55,18 @@ const input = (action, args = {}) => tool("ui_input", { action, ...args });
 const state = () => tool("app_state");
 const readNodes = (query = "") => tool("ui_inspect", { query, limit: 180 });
 
+// A control can already have a label while its pane is still moving.
+// Aim only once it has stayed in place across two reads.
+function settled(find) {
+  let last;
+  return tree => {
+    const bounds = JSON.stringify(find(tree)?.bounds);
+    const still = bounds && bounds === last;
+    last = bounds;
+    return still;
+  };
+}
+
 try {
   const init = await call("initialize", {
     protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "cloudy-live-test", version: "1" }
@@ -73,12 +85,15 @@ try {
   // The commands and pages come from Cloudy, so a newer one needs no new server.
   const names = session.app.actions.map(x => x.name);
   assert.ok(names.includes("next") && names.includes("open_song_recognition"), "hello did not list the commands: " + names);
+  assert.ok(names.includes("set_liked") && names.includes("set_play_mode"), "missing heart or play mode command");
   assert.ok(session.app.actions.every(x => x.about), "a command came without a description");
   assert.ok(session.app.pages.includes("home") && session.app.pages.includes("week"), "hello did not list the pages");
   await assert.rejects(app("no_such_command"), /this Cloudy has: .*navigate/, "an unknown command was not refused with the list");
   console.log("Commands and pages from Cloudy:", names.length, session.app.pages.length);
   const first = await state();
   assert.equal(first.signed_in, false);
+  assert.equal(first.can_like, false);
+  assert.equal(first.liked, false);
   // Silent and out of sight unless asked: hidden in the tray, muted.
   assert.ok(first.windows.some(w => w.name === "main" && !w.visible), "isolated Cloudy should start hidden");
   assert.equal(first.volume, 0);
@@ -103,7 +118,7 @@ try {
   const categories = await until(() => readNodes("设置分类：外观"), appearance, "appearance category not found");
   await input("activate", { element: appearance(categories).id });
   const scroller = r => r.nodes.find(n => n.role === "scroll" && n.label === "外观设置项" && !n.offscreen);
-  const tree = await until(readNodes, scroller, "no visible large Settings scroll area");
+  const tree = await until(readNodes, settled(scroller), "no stable Settings scroll area");
   const scroll = scroller(tree);
   const [x, y, w, h] = scroll.bounds;
   const visibleInside = nodes => nodes.filter(n => !n.offscreen && n.label && n.bounds[0] >= x &&
@@ -129,12 +144,35 @@ try {
   assert.equal((await state()).settings, true, "the swipe left Settings");
   console.log("Settings scroll and finger swipe verified");
 
+  // The update channels, on Windows, where previews are made.
+  if (process.platform === "win32") {
+    const about = r => r.nodes.find(n => n.label === "设置分类：关于" && !n.offscreen);
+    await input("activate", { element: about(await until(() => readNodes("设置分类：关于"), about, "about category not found")).id });
+    await until(() => readNodes("预览版"), r => r.nodes.some(n => n.label === "预览版"), "no update channel in Settings");
+    console.log("Update channels verified");
+  }
+
   await app("navigate", { page: "downloads" });
   assert.equal((await state()).page, "downloads");
   await app("play_sample");
   const playing = await until(state, s => s.ready && s.playing && s.position_ms > 150, "sample audio did not start");
   assert.equal(playing.queue_count, 2);
   assert.equal(playing.track.local, true);
+  assert.equal(playing.can_like, false);
+  assert.equal(playing.liked, false);
+  for (const mode of ["loop", "one", "shuffle", "order"]) {
+    const changed = await app("set_play_mode", { args: { mode } });
+    assert.equal(changed.play_mode, mode);
+    assert.equal(changed.track.id, playing.track.id);
+    assert.equal((await state()).play_mode, mode);
+  }
+  // The player bar and commands share the same mode, even in the tray.
+  const order = r => r.nodes.find(n => n.role === "button" && n.label === "顺序播放" && !n.offscreen);
+  const bar = await until(() => readNodes("顺序播放"), settled(order), "player bar did not reflect the mode");
+  await input("click", { element: order(bar).id });
+  await until(state, s => s.play_mode === "loop", "player bar did not update play_mode");
+  await app("set_play_mode", { args: { mode: "order" } });
+  console.log("Play modes and player bar synchronization verified");
   await app("open_now_playing");
   await until(state, s => s.now_playing, "Now Playing did not open");
   await app("pause");
@@ -205,14 +243,28 @@ try {
   await until(state, s => s.ready && s.track?.id === playing.track.id, "previous did not return to first track");
   await app("play_queue_item", { index: 1 });
   await until(state, s => s.ready && s.track?.id === playing.queue[1].id, "queue index did not select second track");
-  const searched = await app("search", { query: "海阔天空", args: { limit: 3 } });
-  assert.ok(Array.isArray(searched.search_results) && searched.search_results.length > 0 && searched.search_results.length <= 3, "search did not return bounded search_results");
-  assert.ok(searched.search_results[0].id && searched.search_results[0].name, "search_results entry missing id or name");
-  const pickedId = Number(searched.search_results[0].id);
-  await app("play_song", { id: pickedId });
-  await until(state, s => s.track?.id === searched.search_results[0].id, "play_song did not load the selected track");
-  const plState = await app("play_playlist", { id: 3778678, args: { shuffle: true } });
-  assert.ok(plState.playlist && plState.queue_count > 0, "play_playlist did not load playlist into queue");
+  // These ask NetEase itself: offline, they are skipped, not failed.
+  let searched;
+  try {
+    searched = await app("search", { query: "海阔天空", args: { limit: 3 } });
+  } catch (e) {
+    if (!/search failed/.test(e.message)) throw e;
+    console.log(`NetEase search, play_song and play_playlist skipped: ${e.message}`);
+  }
+  if (searched) {
+    assert.ok(Array.isArray(searched.search_results) && searched.search_results.length > 0 && searched.search_results.length <= 3, "search did not return bounded search_results");
+    assert.ok(searched.search_results[0].id && searched.search_results[0].name, "search_results entry missing id or name");
+    const picked = searched.search_results[0].id;
+    await app("play_song", { id: Number(picked) });
+    await until(state, s => s.track?.id === picked, "play_song did not load the selected track");
+    // Signed out there are no playlists of the user's: a query plays
+    // nothing and names playlists to pass back by id.
+    await assert.rejects(app("play_playlist", { query: "海阔天空" }), /pass one of these as id/, "play_playlist played a stranger's playlist on a guess");
+    assert.equal((await state()).track?.id, picked, "a refused play_playlist changed the track");
+    const plState = await app("play_playlist", { id: 3778678, args: { shuffle: true } });
+    assert.ok(plState.playlist && plState.queue_count > 0, "play_playlist did not load playlist into queue");
+    console.log("NetEase search, play_song and play_playlist verified");
+  }
   await app("pause");
   await app("set_desktop_lyrics", { enabled: true });
   const inWindow = (name, visible = true) => s => s.windows.some(w => w.name === name && w.visible === visible);
@@ -231,9 +283,23 @@ try {
     await app("open_song_recognition");
     assert.equal((await state()).song_recognition, true);
     await until(() => readNodes("开始识曲"), r => r.nodes.some(n => n.label === "开始识曲" && !n.offscreen), "song recognition dialog did not show its start button");
+    await until(() => readNodes("识曲记录"), r => r.nodes.some(n => n.label === "识曲记录" && !n.offscreen), "song recognition dialog did not offer its records");
     await app("close_song_recognition");
     await until(state, s => !s.song_recognition, "song recognition dialog did not close");
     console.log("Song recognition dialog verified");
+  }
+  // 一起听: signed out, its commands say what they need, and nothing
+  // reaches NetEase. A room needs two real accounts, tried by hand.
+  {
+    const listed = session.app.actions.map(x => x.name);
+    for (const name of ["together_open", "together_create", "together_join", "together_leave"]) {
+      assert.ok(listed.includes(name), name + " is not listed");
+    }
+    await assert.rejects(app("together_create"), /signed-in/, "together_create ran signed out");
+    await assert.rejects(app("together_join", { args: { link: "https://st.music.163.com/listen-together/share/?roomId=a&inviterId=1" } }), /signed-in/, "together_join ran signed out");
+    await assert.rejects(app("together_leave"), /not in a 一起听 room/, "together_leave ran outside a room");
+    assert.equal((await state()).together, undefined, "a signed-out Cloudy showed a room");
+    console.log("一起听 commands verified signed out");
   }
   // An album's 下载, and a batch's 下载 asking first how many of the songs
   // are on the disk (#86); cancelling the dialog keeps the choice. Nothing
@@ -244,6 +310,12 @@ try {
     await app("navigate", { page: "album", id: 74265645 });
     const head = await until(() => readNodes("批量操作"), r => byLabel(r, "批量操作"), "album page did not show 批量操作", 20000);
     assert.ok((await readNodes("下载")).nodes.some(n => n.role === "button" && ["下载", "下载中", "已下载"].includes(n.label) && n.parent !== -1), "album page has no 下载 button");
+    // The album's comments come out beside its songs, and go back.
+    const social = await readNodes("评论");
+    await input("click", { element: social.nodes.find(n => n.role === "button" && n.label === "评论" && n.parent !== -1 && !n.offscreen).id });
+    const drawer = await until(() => readNodes("收起评论"), r => byLabel(r, "收起评论"), "the album's comments did not come out");
+    await input("click", { element: byLabel(drawer, "收起评论").id });
+    await until(() => readNodes("收起评论"), r => !byLabel(r, "收起评论"), "the album's comments did not go back");
     await input("click", { element: byLabel(head, "批量操作").id });
     const all = await until(() => readNodes("全选"), r => barButton(r, "全选"), "batch bar did not show 全选");
     await input("click", { element: barButton(all, "全选").id });
@@ -254,21 +326,37 @@ try {
     await input("click", { element: (byLabel(dialog, "取消") ?? byLabel(dialog, "知道了")).id });
     await until(() => readNodes(""), r => barButton(r, "取消全选") && !byLabel(r, "下载选中的歌曲"), "cancelling the download dialog dropped the choice");
     await input("click", { element: barButton(await readNodes("取消"), "取消").id });
-    console.log("Album download and batch download dialog verified");
+    console.log("Album comments, download and batch download dialog verified");
   }
   await app("open_mini");
   await until(state, s => inWindow("mini")(s) && inWindow("main", false)(s), "mini window did not replace the main window");
   const mini = await tool("ui_inspect", { window: "mini", limit: 80 });
   assert.ok(mini.nodes.length > 0);
+  // Its gear opens its panel, a window of its own beside it (2026-12-01).
+  const miniGear = r => r.nodes.find(n => n.label === "迷你窗口设置" && n.role === "button");
+  const withGear = await until(() => tool("ui_inspect", { window: "mini", query: "迷你窗口设置", limit: 20 }), miniGear, "mini window has no gear");
+  await input("click", { window: "mini", element: miniGear(withGear).id });
+  await until(state, inWindow("mini-panel"), "mini window panel did not open");
+  const panel = await tool("ui_inspect", { window: "mini-panel", query: "固定在桌面", limit: 40 });
+  assert.ok(panel.nodes.some(n => n.label === "固定在桌面"), "mini window panel has no 固定在桌面");
   await app("close_mini");
-  await until(state, s => inWindow("main")(s) && !inWindow("mini")(s), "main window did not return from Mini mode");
+  await until(state, s => inWindow("main")(s) && !inWindow("mini")(s) && !inWindow("mini-panel")(s), "main window did not return from Mini mode");
   console.log("Mini and desktop lyrics windows verified");
 
   // Out of sight: hidden to the tray, then minimized, the window still
   // reads, takes input and draws.
   for (const how of ["hide", "minimize"]) {
     await app(how);
-    await until(state, s => s.windows.some(w => w.name === "main" && (how === "hide" ? !w.visible : w.minimized)), how + " did not take");
+    const inBackground = s => s.windows.some(w => w.name === "main" && (how === "hide" ? !w.visible : w.minimized));
+    await until(state, inBackground, how + " did not take");
+    const mode = how === "hide" ? "loop" : "one";
+    await app("set_play_mode", { args: { mode } });
+    await assert.rejects(app("set_liked", { id: 1, enabled: true }), /signed-in/, "set_liked ran signed out");
+    const after = await state();
+    assert.equal(after.play_mode, mode);
+    assert.equal(after.can_like, false);
+    assert.equal(after.liked, false);
+    assert.ok(inBackground(after), "playback commands brought the window back");
     const gearOut = await until(() => readNodes("设置"), gear, "settings button not readable while " + how);
     await input("click", { element: gear(gearOut).id });
     await until(state, s => s.settings, "click did not open Settings while " + how);

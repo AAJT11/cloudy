@@ -11,8 +11,9 @@
 [![Stars](https://img.shields.io/github/stars/nya-owo/cloudy?label=Stars&color=e0606a)](https://github.com/nya-owo/cloudy/stargazers)
 ![平台](https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-555)
 [![许可证](https://img.shields.io/badge/license-AGPL--3.0-555)](LICENSE)
+[![QQ 交流群](https://img.shields.io/badge/QQ%20%E4%BA%A4%E6%B5%81%E7%BE%A4-573579446-12b7f5)](#交流与反馈)
 
-[下载](#下载) · [界面一览](#界面一览) · [功能](#功能) · [构建](#构建) · [更新日志](CHANGELOG.md)
+[下载](#下载) · [界面一览](#界面一览) · [功能](#功能) · [交流与反馈](#交流与反馈) · [构建](#构建) · [更新日志](CHANGELOG.md)
 
 <img src="docs/media/demo-nowplaying.webp" width="860" alt="正在播放页：丝绸背景随封面变色，歌词逐字点亮">
 
@@ -20,7 +21,7 @@
 
 </div>
 
-Cloudy 由 nya 维护，基于 [egoist/mygo-cloudmusic](https://github.com/egoist/mygo-cloudmusic) 修改（原名 Cloud-nya），用 Go 和 [MyGo](https://github.com/egoist/mygo) 编写。界面全部由应用自己绘制，不用 WebView，Windows 安装包约 28 MB。
+Cloudy 由 nya 维护，基于 [egoist/mygo-cloudmusic](https://github.com/egoist/mygo-cloudmusic) 修改，用 Go 和 [MyGo](https://github.com/egoist/mygo) 编写。界面全部由应用自己绘制，不用 WebView，Windows 安装包约 28 MB。
 
 本项目与网易云音乐官方无关，音乐版权归各权利人所有。
 
@@ -32,7 +33,7 @@ Cloudy 由 nya 维护，基于 [egoist/mygo-cloudmusic](https://github.com/egois
 
 <img src="docs/media/cover-colors.jpg" alt="六首歌的播放页，背景各自取自封面">
 
-背景共有九种，静态、烟雾和丝绸跟着封面变色，其余默认用自己的配色，也可以打开「颜色跟随封面」。丝绸会被鼠标搅动，低音来时颜色微微起伏；波纹是夏日泳池，鼓点一响荡开一圈水纹。
+背景共有十种，静态、烟雾、丝绸和隐现跟着封面变色，其余默认用自己的配色，也可以打开「颜色跟随封面」。丝绸会被鼠标搅动，低音来时颜色微微起伏；波纹是夏日泳池，鼓点一响荡开一圈水纹；隐现是封面色的流光上浮着一层方格像素，鼓点来时流得更快。
 
 <img src="docs/media/backdrops.jpg" alt="九种播放页背景">
 
@@ -194,7 +195,10 @@ curl -fsSL https://github.com/nya-owo/cloudy/releases/latest/download/install.sh
 
 </details>
 
-遇到问题欢迎到 [Issues](https://github.com/nya-owo/cloudy/issues) 反馈。
+## 交流与反馈
+
+- **QQ 交流群：573579446**，聊使用、问题和新功能
+- 遇到 bug 或有功能建议，欢迎到 [Issues](https://github.com/nya-owo/cloudy/issues) 反馈
 
 ## 构建
 
@@ -206,6 +210,11 @@ go tool mygo build   # 打包到 build/
 go test -timeout 45m ./...  # 运行测试（internal/app 超过默认的 10 分钟）
 go run ./scripts/testshard       # 只跑 internal/app，分 8 个进程同时跑
 ```
+
+## 支持 Cloudy
+
+- [爱发电](https://ifdian.net/a/nya12138)
+- [微信、支付宝](docs/sponsor.md)
 
 ## 贡献者
 

@@ -38,7 +38,7 @@ Cloudy is released from `nya-owo/cloudy`, the remote called `fork` in the local 
    gh run watch "$(gh run list --repo nya-owo/cloudy --workflow release.yml -L1 --json databaseId -q '.[0].databaseId')" --repo nya-owo/cloudy --exit-status
    ```
 
-   If it fails, don't publish; fix it first. The release should hold the two Windows installers (`Cloudy-<version>-amd64-windows-setup.exe`, `-arm64-windows-setup.exe`; mygo uploads them as `cloudy-setup-*.exe` and the "Name the installers" step renames them, so that GitHub, listing files by name, shows the six installers first) and what installed apps update from (`update-windows-*.json` and the `.tar.gz` archives). `.github/workflows/release-macos.yml` runs independently on the same `v*` tag (and can be re-run via `workflow_dispatch` with a `tag` input) to upload the experimental macOS disk images (`Cloudy-<version>-arm64-macos.dmg`, `-amd64-macos.dmg`), `.tar.gz` archives, and `update-darwin-*.json` manifests to the same release without blocking Windows. When GitHub has no macOS arm64 runner to give, run `.github/workflows/release-macos-intel.yml` by hand with the tag instead (the same build on an Intel runner; the app then has the plain .icns icon, without Xcode 26). `.github/workflows/release-linux.yml` does the same for Linux: the `.deb` packages (`Cloudy-<version>-amd64-linux.deb`, `-arm64-linux.deb`), the `linux-*.tar.gz` archives, `install.sh` (which installs on Linux and macOS) and `update-linux-*.json`. Check that both ran; a failed one can be run again with its `tag` input after the release is published, since the manifests go up last.
+   If it fails, don't publish; fix it first. The release should hold the two Windows installers (`Cloudy-<version>-amd64-windows-setup.exe`, `-arm64-windows-setup.exe`; mygo uploads them as `cloudy-setup-*.exe` and the "Name the installers" step renames them, so that GitHub, listing files by name, shows the six installers first) and what installed apps update from (`update-windows-*.json`, the `.tar.gz` archives, and the `-from-<version>.delta` files, about a megabyte each, which the versions they name download instead of the archive; they fall back to it, and the archives of earlier versions must stay for the next deltas). `.github/workflows/release-macos.yml` runs independently on the same `v*` tag (and can be re-run via `workflow_dispatch` with a `tag` input) to upload the experimental macOS disk images (`Cloudy-<version>-arm64-macos.dmg`, `-amd64-macos.dmg`), `.tar.gz` archives, and `update-darwin-*.json` manifests to the same release without blocking Windows. When GitHub has no macOS arm64 runner to give, run `.github/workflows/release-macos-intel.yml` by hand with the tag instead (the same build on an Intel runner; the app then has the plain .icns icon, without Xcode 26). `.github/workflows/release-linux.yml` does the same for Linux: the `.deb` packages (`Cloudy-<version>-amd64-linux.deb`, `-arm64-linux.deb`), the `linux-*.tar.gz` archives, `install.sh` (which installs on Linux and macOS) and `update-linux-*.json`. Check that both ran; a failed one can be run again with its `tag` input after the release is published, since the manifests go up last.
 
 5. Publish the draft and mark it latest. Installed apps update to it from then on:
 
@@ -58,13 +58,25 @@ Cloudy is released from `nya-owo/cloudy`, the remote called `fork` in the local 
 
 The `website/` directory is the original project's site and is not deployed.
 
-## Previews
+## The two channels
 
-`preview.yml`, started by hand on main once its tests passed, drafts a prerelease of the Windows installers of what main holds (`preview-1.2.8-preview.7`), which no installed app updates to and which updates to the next release by itself. Publish the draft at the owner's yes:
+Listeners choose 稳定版 or 预览版 in 设置 → 关于 → 更新 (Windows, macOS and Linux, Windows alone until 1.5.0-preview.2; `internal/app/channel.go`). 稳定版 updates to the latest release, 预览版 to the newer of it and the newest preview. Going back to the release is offered only when a listener on a preview chose 稳定版 and asked for a check.
+
+- **Versions**: `NEXT_VERSION` holds the release that previews lead to, such as 1.4.5 after 1.4.2: previews are `1.4.5-preview.N`, N from 1 and one above the last tag of them, and the versions between (1.4.3, 1.4.4) are for fixes, made on a branch off the release's tag with the fix cherry-picked from main, so that previews stay newer than it. The fix must be on main too: previews get it from there. Raise `NEXT_VERSION` in the same commit that bumps `version` to it (1.4.5, then 1.4.10): `preview.yml` refuses one that is not above the release.
+- **Release** what has been in previews, unchanged, for three to five days with no report of a crash or lost data, at the owner's yes.
+
+`preview.yml` publishes a preview of the newest commit of main whose tests passed, for Windows, macOS and Linux, started by hand when the owner says so: it no longer goes out by itself each night (the owner stopped that at 1.4.5-preview.5). Its notes are the titles of the commits since the last one (supporters on the thanks wall don't count), after what `notes` asks to try; with `replace`, `notes` is the whole of them, in Markdown, for a preview whose notes the owner wants written out; `commit` builds one of main's commits whose tests passed in place of the newest, to leave out what was merged after it:
 
 ```bash
 gh workflow run preview.yml --repo nya-owo/cloudy -f notes="要大家试什么"
-gh release edit preview-1.2.8-preview.7 --repo nya-owo/cloudy --draft=false --prerelease --latest=false
+gh workflow run preview.yml --repo nya-owo/cloudy -f replace=true -f notes="$(cat notes.md)"
+gh workflow run preview.yml --repo nya-owo/cloudy -f commit=4fea990c   # leave out what came after it on main
+```
+
+A preview is the prerelease `preview-1.4.5-preview.N`, its notes the titles of the commits, without those that only add supporters to the thanks wall: they reach listeners with the next change of the app. Installed previews find it by the manifests in the prerelease tagged `preview`: never delete that one, nor the last few previews, which its manifests name and the next deltas are made from. The three systems build at once into a draft, published once Windows is in: a macOS or Linux build that fails leaves its listeners on the preview before, with a warning in the run, and a failed Windows build publishes nothing and leaves the draft, which the next run deletes. A bad preview is replaced by the next, not withdrawn: revert on main, then start the workflow. Check what it offers:
+
+```bash
+curl -sL https://github.com/nya-owo/cloudy/releases/download/preview/update-windows-amd64.json
 ```
 
 ## The speech recognition libraries

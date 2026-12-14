@@ -40,12 +40,19 @@ Decided 2026-11-28: issue → a small branch → a pull request → CI → the c
   | B | Ordinary interface that follows `docs/ui.md` | A, and pictures of before and after (both themes, and over Now Playing or with glass off where it shows there), from the isolated profile of `cloudy-dev`; the owner looks at the pictures |
   | C | Motion, glass and liquid, sound, new features, a new look, anything that acts on the account or deletes | B, and a test build that the owner tries. Several C changes go in one test build |
 
+- **B and C are iterated on before the owner sees them** (decided 2026-12-03). Code that compiles and passes its tests isn't done. Before the pictures or the test build, run the change yourself, find what's wrong, fix it and look again, until you can't find anything more. The owner's look is the last check, not the one that finds the problems.
+  - Run it: start the isolated profile of `cloudy-dev` from your worktree (`app_session` start, `profile: isolated`: muted, hidden, signed out). Read the layout with `ui_inspect`, drive it with `ui_input` (click, hover, drag, scroll, type, in the order a person would) and look with `ui_capture`. Record motion and look at it frame by frame.
+  - Look for faults against what was asked, `docs/ui.md` and "Settings rows": both themes, over Now Playing (`onDark`), glass off, motion off / lite / full; a small, large and zoomed window; an empty list, long text, loading, an error, a slow network; opening, closing, switching back and forth, clicking twice, interrupting halfway; next to and under neighbouring controls, menus and dialogs.
+  - Fix, rebuild and look at the same scene again. Never hand over something you know is wrong, or haven't seen on screen yourself.
+  - In the pull request, say what the isolated profile can't show (the real account, sound, several monitors, touch, other GPUs) for the owner to try, and under how it was checked, what you looked at, how many rounds it took and what each fixed, with the final pictures.
+  - This doesn't replace the owner's yes: B still waits for the pictures to be seen, C for the test build to be tried.
+
 - A may be merged without asking once CI passes: watch the run, then `gh pr merge <number> --squash`. GitHub doesn't hold the merge back, so `--auto` would merge at once. B and C wait for the owner's yes. Releases, replies to people and changes to the repository's settings always do.
 - Merge with a squash, so that a change reverts as one commit. Pull requests of others keep their commits and authorship.
 - Others' pull requests: let CI run (a first-time contributor's waits for approval) and leave a review on GitHub before merging. Never merge one whose CI hasn't run.
-- Commits are by `nya-owo <351638786+nya-owo@users.noreply.github.com>`, never a real address.
-- Between releases, a preview (`preview.yml`, started at the owner's yes) gives what main holds to people who want to try it, so that the owner isn't the only one who does.
-- Release once or twice a week with what has landed. Only a crash, lost data or a broken update goes out at once.
+- The owner's own commits, and those of the owner's agents, are by `nya-owo <351638786+nya-owo@users.noreply.github.com>`, never a real address. This is for the owner alone: anyone else, and their agent, commits under their own GitHub name and address (the GitHub noreply one is fine), so that the work is credited to them. Don't borrow nya-owo's.
+- Between releases, a preview (`preview.yml`, by hand when the owner says so; it no longer goes out by itself each night) gives what main holds to the listeners who chose 预览版, so that the owner isn't the only one who tries it. Its notes leave out the supporters added to the thanks wall (`scripts/preview-notes.sh` skips them, and they alone make no preview): don't put them in by hand either. What acts on the account, deletes, or touches the updates is still tried by the owner before it merges.
+- Release what has been in previews for three to five days (RELEASING.md, "The two channels"). Only a crash, lost data or a broken update goes out at once.
 
 ## The interface
 
@@ -63,7 +70,7 @@ The settings follow one design (decided 2026-11-28, revised the same day; mockup
 - **A row is its name and one control**, 48 px high (`plainRow`). Nothing grey under the name and nothing under the cards: what a setting does is its `desc`, shown as the pointer rests on the name and while searching. Only a caution (`warn`) shows under it. How things stand ("已用 76 MB", "已加入", how long 定时关闭 has left) is the row's value, at its end (`stateRow`). There is no group footnote and no line under a page's title: what a group would have said goes in its rows' `desc`. No ⓘ: a `tip` joins the name's tooltip.
 - **Four controls, no other kind on a row:**
   - a switch, `k.toggle`;
-  - a segmented control, `k.pick` (by index): for two or three choices of four characters at most with no membership tag, as 滚动 / 透视 or 隐藏到托盘 / 退出; `k.pickIcons` for icons named by labels, as 外观's sun, moon and screen;
+  - a segmented control, `k.pick` (by index): for two or three choices of four characters at most with no membership tag, as 滚动 / 透视 or 隐藏到托盘 / 退出; `k.pickTips` when each choice needs a line of explaining, said as the pointer rests on it (稳定版 / 预览版); `k.pickIcons` for icons named by labels, as 外观's sun, moon and screen;
   - a value and its ⌄, no capsule round it, for the rest: `k.choose` (a choice), `k.menu` (a value with actions, as a folder's path with 在资源管理器中打开 / 更改位置…). A select outside the kit in a row uses `a.valueSelect`, never the capsule `paneSelect`. Its ⌄ points up where the list opens upward (`selectOpensUp`);
   - an action, its words with no capsule: `k.button` in the accent; `danger` greys it, red under the pointer; one that takes something away for good is `k.confirm`, which asks again. Adding to a list is a row of its own, `k.addRow` (+ and words in the accent).
 - A second control means a sub-row (`k.sub`), shown when it applies: 音效 is a switch, its 调节… a sub-row under it.

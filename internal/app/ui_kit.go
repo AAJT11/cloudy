@@ -61,6 +61,10 @@ type palette struct {
 	accent    ui.Color
 	onAccent  ui.Color
 	cardShade ui.Color
+	// pane is a pane with no glass, a drawer's or a menu's: the content's
+	// grey, lifted in the dark and dipped in the light, in the color the
+	// listener chose (themeAccent).
+	pane ui.Color
 }
 
 func paletteFor(t *ui.Theme) palette {
@@ -78,6 +82,7 @@ func paletteFor(t *ui.Theme) palette {
 			accent:    ui.Oklch(0.66, 0.2, 22),
 			onAccent:  ui.Hex("#ffffff"),
 			cardShade: ui.RGBA(0, 0, 0, 0.45),
+			pane:      ui.Hex("#232327"),
 		}
 	}
 	return palette{
@@ -92,6 +97,7 @@ func paletteFor(t *ui.Theme) palette {
 		accent:    ui.Oklch(0.6, 0.21, 24),
 		onAccent:  ui.Hex("#ffffff"),
 		cardShade: ui.RGBA(0, 0, 0, 0.16),
+		pane:      ui.Hex("#f6f6f8"),
 	}
 }
 
@@ -152,6 +158,25 @@ func roundButton(c *ui.Context, size float32, color ui.Color, label string) ui.E
 
 // pillButton is a rounded button with an icon and a label.
 func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
+	b := pillBase(c, bg, fg)
+	b.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).Size(14, 14)
+		}
+		ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine()
+	})
+	return b
+}
+
+// pillIcon is a pillButton with no words, round, label its tooltip.
+func pillIcon(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
+	b := pillBase(c, bg, fg).PaddingX(0).Width(36).Justify(ui.Center).Shrink(0).Label(label).Tooltip(label)
+	b.Children(func() { ui.Icon(c, icon).Size(14, 14) })
+	return b
+}
+
+// pillBase is the capsule of a pillButton, with nothing on it yet.
+func pillBase(c *ui.Context, bg, fg ui.Color) ui.Element {
 	b := ui.ButtonBase(c).Height(36).PaddingX(18).Gap(8).Radius(999).AlignItems(ui.Center).TextColor(fg)
 	fill := bg
 	if b.Hovered() {
@@ -163,12 +188,6 @@ func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.E
 		pose.Scale = 0.96
 	}
 	b.AnimatePose(pose, ui.Snappy)
-	b.Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).Size(14, 14)
-		}
-		ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine()
-	})
 	return b
 }
 
@@ -392,6 +411,7 @@ func (a *app) segmented(c *ui.Context, selected *int, labels ...string) bool {
 type segment struct {
 	label string
 	icon  *ui.SVG
+	tip   string
 }
 
 // The segmented control's measures: a track 30 tall, the capsule inset by
@@ -428,6 +448,16 @@ func (a *app) segmentedIcons(c *ui.Context, selected *int, icons []*ui.SVG, labe
 		segs[i] = segment{label: l, icon: icons[i]}
 	}
 	return a.segmentedOf(c, "", selected, segs, true, pick)
+}
+
+// segmentedTips is a segmented control of words, each explained by its tip
+// as the pointer rests on it.
+func (a *app) segmentedTips(c *ui.Context, selected *int, labels, tips []string) bool {
+	segs := make([]segment, len(labels))
+	for i, l := range labels {
+		segs[i] = segment{label: l, tip: tips[i]}
+	}
+	return a.segmentedOf(c, "", selected, segs, true, nil)
 }
 
 // segmentedNamed is a segmented control of words named as a whole, as
@@ -498,6 +528,8 @@ func (a *app) segmentedOf(c *ui.Context, name string, selected *int, segs []segm
 			seg := parts.Segment(i).Width(width).Height(height - 2*inset).Center().Radius(999).Label(s.label)
 			if s.icon != nil {
 				seg.Tooltip(s.label)
+			} else if s.tip != "" {
+				seg.Tooltip(s.tip)
 			}
 			if pick != nil {
 				seg.OnClick(func() { pick(i) })

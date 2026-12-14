@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,12 +47,8 @@ func TestPlaylistDetailsMenu(t *testing.T) {
 		t.Fatalf("batch did not start: %+v", a.batch)
 	}
 	a.cancelBatch()
-	tt.Frame()
-	if err := tt.Click("歌单详情"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
 	settle(tt)
+	// Beside the dots, with how many shared it.
 	if err := chooseItem(tt, "分享"); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +109,159 @@ func TestPlaylistBatchInPage(t *testing.T) {
 	tt.Frame()
 	if a.batch.on {
 		t.Fatal("batch stayed on")
+	}
+}
+
+// The batch removes just the chosen songs after confirmation, and can
+// retry the same choice if NetEase refuses.
+func TestPlaylistBatchRemove(t *testing.T) {
+	a := editTestApp()
+	a.settings.SidebarWidth = 280
+	pl := a.playlists[10]
+	pl.Tracks = append(pl.Tracks, netease.Track{ID: 3, Name: "留下的歌"})
+	type call struct {
+		pid int64
+		ids []int64
+	}
+	calls := make(chan call, 2)
+	replies := make(chan error, 2)
+	posted := make(chan func(), 2)
+	oldRemove, oldPost, oldFetch := removeFromPlaylist, postPlaylistRemoval, fetchPersonalPlaylists
+	removeFromPlaylist = func(pid int64, ids ...int64) error {
+		calls <- call{pid, ids}
+		return <-replies
+	}
+	postPlaylistRemoval = func(_ *app, fn func()) { posted <- fn }
+	fetchPersonalPlaylists = func(int64) ([]netease.Playlist, []netease.Playlist, error) {
+		return nil, nil, os.ErrNotExist
+	}
+	defer func() {
+		close(replies)
+		removeFromPlaylist, postPlaylistRemoval, fetchPersonalPlaylists = oldRemove, oldPost, oldFetch
+	}()
+
+	tt := ui.NewTester(a.view, 880, 800)
+	tt.Frame()
+	a.startBatch(pl)
+	settle(tt)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+	}
+	click("一张相片")
+	click("宝船")
+	click("移除")
+	if !a.deleting.open || a.deleting.busy || len(calls) != 0 || len(pl.Tracks) != 3 {
+		t.Fatal("the first click must ask before removing anything")
+	}
+	for _, err := range []error{errors.New("refused"), nil} {
+		click("确认移除")
+		got := wait(t, calls, "the playlist removal")
+		if got.pid != pl.ID || !slices.Equal(got.ids, []int64{1, 2}) {
+			t.Fatalf("removed %+v, want songs 1 and 2 from playlist %d", got, pl.ID)
+		}
+		if !a.deleting.busy || !a.batch.on || len(pl.Tracks) != 3 {
+			t.Fatal("the choice and songs must stay while NetEase answers")
+		}
+		replies <- err
+		wait(t, posted, "the removal result")()
+		if err != nil && (!a.batch.on || len(pl.Tracks) != 3 || a.toast != "移除失败，请稍后再试") {
+			t.Fatalf("failed removal: batch %v, tracks %v, toast %q", a.batch.on, pl.Tracks, a.toast)
+		}
+		if err == nil && a.toast != "已从歌单移除 2 首" {
+			t.Fatalf("success toast %q", a.toast)
+		}
+		tt.Frame()
+	}
+	if a.batch.on || len(pl.Tracks) != 1 || pl.Tracks[0].ID != 3 || len(calls) != 0 {
+		t.Fatalf("after removal: batch %v, tracks %v, extra calls %d", a.batch.on, pl.Tracks, len(calls))
+	}
+	settle(tt)
+	if tt.HasText("一张相片") || tt.HasText("宝船") || !tt.HasText("留下的歌") {
+		t.Fatalf("after removal the page shows %q", tt.Texts())
+	}
+}
+
+// A listener can choose songs in someone else's playlist but cannot remove them.
+func TestPlaylistBatchRemoveUnavailable(t *testing.T) {
+	a := editTestApp()
+	pl := a.playlists[10]
+	a.mine = nil
+	pl.Creator.UserID = 99
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	a.startBatch(pl)
+	settle(tt)
+	if err := tt.Click("一张相片"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.batch.selected[1] || tt.HasText("移除") {
+		t.Fatalf("another listener's playlist batch shows %q", tt.Texts())
+	}
+}
+
+// A Shift-click chooses every song from the one last clicked to it, either
+// way up the list, and takes the state of the first: from a song unchosen it
+// unchooses them.
+func TestPlaylistBatchShiftRange(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &netease.Profile{UserID: 1}
+	names := []string{"一", "二", "三", "四", "五", "六"}
+	pl := &netease.Playlist{ID: 42, Name: "热歌榜", TrackCount: len(names)}
+	for i, n := range names {
+		pl.Tracks = append(pl.Tracks, netease.Track{ID: int64(i + 1), Name: n})
+	}
+	pl.Creator.UserID = 99
+	a.playlists[42] = pl
+	a.route = route{page: pagePlaylist, id: 42}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	a.startBatch(pl)
+	settle(tt)
+	click := func(mods ui.Modifiers, name string) {
+		t.Helper()
+		if err := tt.ClickWith(mods, name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	chosen := func() string {
+		var s string
+		for _, tr := range pl.Tracks {
+			if a.batch.selected[tr.ID] {
+				s += tr.Name
+			}
+		}
+		return s
+	}
+	click(0, "二")
+	click(ui.Shift, "五")
+	if got := chosen(); got != "二三四五" {
+		t.Fatalf("shift down: chosen %q", got)
+	}
+	// The anchor stays: a second Shift-click above it chooses from it up.
+	click(ui.Shift, "一")
+	if got := chosen(); got != "一二三四五" {
+		t.Fatalf("shift up: chosen %q", got)
+	}
+	// From a song unchosen, the range is unchosen.
+	click(0, "三")
+	click(ui.Shift, "四")
+	if got := chosen(); got != "一二五" {
+		t.Fatalf("shift unchoose: chosen %q", got)
+	}
+	// Without an anchor, Shift-click chooses the song alone.
+	a.cancelBatch()
+	a.startBatch(pl)
+	settle(tt)
+	click(ui.Shift, "六")
+	if got := chosen(); got != "六" {
+		t.Fatalf("shift without anchor: chosen %q", got)
 	}
 }
 
@@ -258,7 +409,7 @@ func TestLikedPlaylistBatch(t *testing.T) {
 	if !a.batch.on {
 		t.Fatal("liked songs did not enter batch")
 	}
-	if !tt.HasText("取消喜欢") {
+	if !tt.HasText("取消喜欢") || tt.HasText("移除") {
 		t.Fatalf("batch bar %q", tt.Texts())
 	}
 	a.cancelBatch()
@@ -360,7 +511,10 @@ func TestPlaylistBatchFrames(t *testing.T) {
 // place of its old record, and is listed once (#86).
 func TestRedownloadReplacesRecord(t *testing.T) {
 	a := testDownloadApp(t)
-	dir := t.TempDir()
+	dir := a.settings.DownloadFolder
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	kept := filepath.Join(dir, "八.mp3")
 	if err := os.WriteFile(kept, []byte("ID3"), 0o644); err != nil {
 		t.Fatal(err)

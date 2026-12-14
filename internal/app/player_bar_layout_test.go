@@ -149,7 +149,8 @@ func TestPlayerBarCentered(t *testing.T) {
 }
 
 // The compact menu retains mode selection and playlist actions; its
-// visible comment button still opens the current song's comments.
+// visible comment button still opens the current song's comments, over
+// the page.
 func TestPlayerBarCompactActions(t *testing.T) {
 	a := playerBarLayoutApp()
 	a.profile = &netease.Profile{UserID: 1}
@@ -170,6 +171,13 @@ func TestPlayerBarCompactActions(t *testing.T) {
 	if err := tt.Click("歌曲详情"); err != nil {
 		t.Fatal(err)
 	}
+	// With 再听一遍 the menu is taller than the window has room for: it
+	// scrolls to 添加到歌单, at its foot.
+	tt.Frame()
+	if r, ok := tt.Find("复制链接"); ok {
+		tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 600)
+		tt.Frame()
+	}
 	if err := chooseItem(tt, "添加到歌单", "新建歌单…"); err != nil {
 		t.Fatal(err)
 	}
@@ -181,8 +189,8 @@ func TestPlayerBarCompactActions(t *testing.T) {
 	if err := tt.Click("评论"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.nowPlaying || !a.npComments {
-		t.Fatal("comment button no longer opens comments")
+	if a.nowPlaying || !a.songCommentsOut(7) {
+		t.Fatal("comment button no longer opens comments over the page")
 	}
 }
 

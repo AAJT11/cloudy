@@ -126,8 +126,15 @@ func (a *app) setDownloadFolder(dir string) {
 			return
 		}
 	}
+	next := a.settings
+	next.DownloadFolder = dir
+	if err := next.save(); err != nil {
+		a.toast = "无法写入设置，下载位置未更改"
+		a.dl.pathDraft = a.downloadFolder()
+		a.redraw()
+		return
+	}
 	a.settings.DownloadFolder = dir
-	a.settings.save()
 	a.dl.pathDraft = a.downloadFolder()
 	a.dl.loaded, a.dl.items, a.dl.err = false, nil, ""
 	a.dl.rev++
@@ -260,7 +267,10 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 		}
 		key := downloadPathKey(path)
 		it, ok := byPath[key]
-		if ok && downloadComplete(it.Track) && (it.Numbered || it.Tagged) && (it.Tagged || it.Matched || it.Keyed) {
+		info, statErr := os.Stat(path)
+		// Another app wrote its tags since it was read: read again (#347).
+		changed := ok && statErr == nil && !it.ModTime.IsZero() && !it.ModTime.Equal(info.ModTime())
+		if ok && !changed && downloadComplete(it.Track) && (it.Numbered || it.Tagged) && (it.Tagged || it.Matched || it.Keyed) && it.Grouped {
 			// The index says all there is: the file need not be read.
 			seen[key] = true
 			it.Path = path
@@ -270,21 +280,30 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 				continue
 			}
 			seen[key] = true
-			if !ok {
-				it = download.Item{Track: downloadFileTrack(*s, artDir), Path: path, Numbered: true, Keyed: true}
+			switch {
+			case !ok || changed && it.Level == "":
+				// A file of the listener's, or one whose tags they changed:
+				// what its tags say now. Found on NetEase before, it is
+				// found again, by them (fixDownloads).
+				was := it
+				it = download.Item{Track: downloadFileTrack(*s, artDir), Path: path, Numbered: true, Keyed: true, Grouped: true}
+				it.Size, it.At = was.Size, was.At
 				// Downloaded by Cloudy, it says which song it is.
 				it.Tagged = s.NeteaseID > 0
-			} else {
+			default:
 				it.Path = path
 				it.Track = downloadDetails(it.Track, *s)
 				if it.Track.ID <= 0 && s.NeteaseID > 0 {
 					// NetEase's own app says which song it is.
 					it.Track.ID = s.NeteaseID
 				}
-				it.Numbered, it.Keyed = true, true
+				it.Numbered, it.Keyed, it.Grouped = true, true, true
+			}
+			if statErr == nil {
+				it.ModTime = info.ModTime()
 			}
 		}
-		if info, err := os.Stat(path); err == nil {
+		if statErr == nil {
 			if it.Size == 0 {
 				it.Size = info.Size()
 			}
@@ -331,6 +350,9 @@ func downloadDetails(tr netease.Track, s local.Song) netease.Track {
 	}
 	if tr.Album.Name == "" {
 		tr.Album.Name = s.Album
+	}
+	if tr.Album.TagArtist == "" {
+		tr.Album.TagArtist = s.AlbumArtist
 	}
 	if tr.Duration <= 0 {
 		tr.Duration = s.Duration.Milliseconds()
@@ -523,16 +545,21 @@ func (a *app) startDownload(tr netease.Track) {
 // pumpDownload starts the next song queued, unless one is downloading.
 func (a *app) pumpDownload() {
 	q := &a.dl.queue
-	tr, ok := q.next()
-	if !ok {
+	if q.running != nil || len(q.waiting) == 0 {
 		return
 	}
 	dir, err := a.ensureDownloadFolder()
 	if err != nil {
+		// A drive not plugged in, as one may be: every song waits among
+		// those that failed, to be tried again.
 		a.toast = "无法创建下载文件夹"
+		for _, tr := range q.waiting {
+			q.fail(tr, "无法创建下载文件夹")
+		}
 		q.waiting = nil
 		return
 	}
+	tr, _ := q.next()
 	level, layout := a.downloadLevel(), a.downloadLayout()
 	q.run(tr, a.post, a.postQuiet(a.downloadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
 		item, err := fetchDownload(ctx, tr, level, dir, layout, progress)
@@ -554,6 +581,10 @@ func (a *app) downloadProgressShown() bool {
 func (a *app) finishDownload(item download.Item, err error) {
 	tr := a.dl.queue.finish()
 	switch {
+	case err == nil && !pathWithin(a.downloadFolder(), item.Path):
+		// The folder was changed meanwhile: the song is in the one before,
+		// which the list is not of any more.
+		a.toast = "已下载到之前的文件夹：" + item.Track.Name
 	case err == nil:
 		// It takes the place of the record of its file, and of one of the
 		// same song whose file was deleted by hand (#86 downloads it again):
@@ -639,12 +670,6 @@ func folderRoot(dir string) bool {
 	return filepath.Clean(dir) == string(filepath.Separator)
 }
 
-// downloadFileTrack turns a song put in the downloads folder by hand into
-// one the player queues, with the tags its file carries.
-func (a *app) downloadFileTrack(s local.Song) netease.Track {
-	return downloadFileTrack(s, a.dl.artDir)
-}
-
 // downloadFileTrack is the song a file is, its cover kept in artDir.
 func downloadFileTrack(s local.Song, artDir string) netease.Track {
 	tr := netease.Track{
@@ -669,6 +694,7 @@ func downloadFileTrack(s local.Song, artDir string) netease.Track {
 	if tr.Album.Name == "" {
 		tr.Album.Name = "未知专辑"
 	}
+	tr.Album.TagArtist = s.AlbumArtist
 	if cover := downloadCover(s, artDir); cover != "" {
 		tr.Album.PicURL = cover
 	}
@@ -683,10 +709,6 @@ func downloadFileID(path string) int64 {
 	h.Write([]byte(strings.ToLower(filepath.Clean(path))))
 	return -int64(h.Sum64()&0x3fffffffffffffff) - 1
 }
-
-// downloadCover keeps a song's embedded cover as a file, so that the cover
-// cache and the system's now playing read it as they do any other.
-func (a *app) downloadCover(s local.Song) string { return downloadCover(s, a.dl.artDir) }
 
 // downloadCover keeps s's embedded cover in dir, or the cache's folder for
 // them when dir is empty, and returns its path.
@@ -726,10 +748,10 @@ func downloadCover(s local.Song, dir string) string {
 
 // downloadedSongActions lists what can be done with a song whose file is
 // here: its title or path copied, and its file shown in the file manager.
+// songActions puts 下一首播放 before them.
 func (a *app) downloadedSongActions(tr *netease.Track) [][]menuAction {
 	song := *tr
 	groups := [][]menuAction{
-		{{label: "下一首播放", icon: iconNext, do: func() { a.playNext([]netease.Track{song}) }}},
 		{
 			{label: "复制歌名", icon: iconCopy, do: func() { copyText(tr.Name) }},
 			{label: "复制文件路径", icon: iconCopy, do: func() { copyText(tr.LocalPath) }},
@@ -742,7 +764,7 @@ func (a *app) downloadedSongActions(tr *netease.Track) [][]menuAction {
 	}
 	// Only what Cloudy downloaded: the listener's own music stays theirs.
 	if a.inDownloads(tr.LocalPath) {
-		groups = append(groups, []menuAction{{label: "从本地删除", icon: iconTrash, do: func() { a.confirmDeleteDownload(*tr) }}})
+		groups = append(groups, []menuAction{{label: "从本地删除", icon: iconTrash, danger: true, do: func() { a.confirmDeleteDownload(*tr) }}})
 	}
 	return groups
 }
